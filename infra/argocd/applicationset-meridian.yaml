@@ -1,0 +1,48 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: meridian-prod
+  namespace: argocd
+spec:
+  description: Meridian Streaming and Financial Services Platform
+  sourceRepos:
+    - https://github.com/meridian-platform/meridian-gitops.git
+  destinations:
+    - namespace: meridian
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: meridian-microservices
+  namespace: argocd
+spec:
+  generators:
+    - list:
+        elements:
+          - service: api-gateway
+          - service: auth-service
+          - service: streaming-service
+          - service: billing-financing-service
+          - service: web-frontend
+  template:
+    metadata:
+      name: "meridian-{{service}}"
+    spec:
+      project: meridian-prod
+      source:
+        repoURL: https://github.com/meridian-platform/meridian-gitops.git
+        targetRevision: main
+        path: "infra/k8s/overlays/prod/{{service}}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: meridian
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true

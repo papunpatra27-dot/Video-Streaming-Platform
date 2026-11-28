@@ -1,0 +1,71 @@
+server:
+  port: 8080
+
+meridian:
+  jwt:
+    secret: ${JWT_SECRET}
+
+spring:
+  application:
+    name: meridian-api-gateway
+  data:
+    redis:
+      host: ${REDIS_HOST:meridian-redis.meridian.svc.cluster.local}
+      port: ${REDIS_PORT:6379}
+      ssl:
+        enabled: ${REDIS_TLS:false}
+  cloud:
+    gateway:
+      default-filters:
+        - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOriginPatterns:
+              - "${ALLOWED_ORIGIN:https://*.meridian.example.com}"
+              - "http://localhost:3000"
+            allowedMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+            allowedHeaders: [Authorization, Content-Type, Idempotency-Key, X-Correlation-Id]
+      routes:
+        - id: auth-service
+          uri: ${AUTH_SERVICE_URL:http://auth-service.meridian.svc.cluster.local:8081}
+          predicates:
+            - Path=/api/auth/**,/api/profiles/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 25
+                redis-rate-limiter.burstCapacity: 50
+                key-resolver: "#{@ipKeyResolver}"
+
+        - id: streaming-service
+          uri: ${STREAMING_SERVICE_URL:http://streaming-service.meridian.svc.cluster.local:8082}
+          predicates:
+            - Path=/api/catalog/**,/api/stream/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 60
+                redis-rate-limiter.burstCapacity: 120
+                key-resolver: "#{@userOrIpKeyResolver}"
+
+        - id: billing-financing-service
+          uri: ${BILLING_SERVICE_URL:http://billing-financing-service.meridian.svc.cluster.local:8083}
+          predicates:
+            - Path=/api/plans/**,/api/billing/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 15
+                redis-rate-limiter.burstCapacity: 30
+                key-resolver: "#{@userOrIpKeyResolver}"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,gateway
+  endpoint:
+    health:
+      probes:
+        enabled: true

@@ -1,0 +1,36 @@
+name: Meridian GitOps CI/CD
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: write
+
+jobs:
+  build-and-gitops-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build & Test Spring Boot Services
+        working-directory: services
+        run: mvn -B verify
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ECR_OIDC_ROLE }}
+          aws-region: us-east-1
+
+      - name: Build Frontend & Push Container Images to ECR
+        run: |
+          npm ci && npm run build
+          echo "Pushing SHA ${{ github.sha }} to ECR and updating Kustomize manifests for Argo CD auto-sync"

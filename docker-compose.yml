@@ -1,0 +1,122 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-meridian}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-meridian_local_dev}
+    volumes:
+      - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-meridian}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+
+  auth-service:
+    build:
+      context: ./services
+      dockerfile: auth-service/Dockerfile
+    environment:
+      AUTH_DB_URL: jdbc:postgresql://postgres:5432/meridian_auth
+      DB_USERNAME: ${DB_USERNAME:-meridian}
+      DB_PASSWORD: ${DB_PASSWORD:-meridian_local_dev}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me-32-character-secret-key}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+
+  streaming-service:
+    build:
+      context: ./services
+      dockerfile: streaming-service/Dockerfile
+    environment:
+      STREAMING_DB_URL: jdbc:postgresql://postgres:5432/meridian_streaming
+      DB_USERNAME: ${DB_USERNAME:-meridian}
+      DB_PASSWORD: ${DB_PASSWORD:-meridian_local_dev}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      STREAM_TOKEN_SECRET: ${STREAM_TOKEN_SECRET:-dev-only-stream-hmac-secret-key-32-chars}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  billing-financing-service:
+    build:
+      context: ./services
+      dockerfile: billing-financing-service/Dockerfile
+    environment:
+      BILLING_DB_URL: jdbc:postgresql://postgres:5432/meridian_billing
+      DB_USERNAME: ${DB_USERNAME:-meridian}
+      DB_PASSWORD: ${DB_PASSWORD:-meridian_local_dev}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api-gateway:
+    build:
+      context: ./services
+      dockerfile: api-gateway/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me-32-character-secret-key}
+      AUTH_SERVICE_URL: http://auth-service:8081
+      STREAMING_SERVICE_URL: http://streaming-service:8082
+      BILLING_SERVICE_URL: http://billing-financing-service:8083
+    depends_on:
+      - auth-service
+      - streaming-service
+      - billing-financing-service
+      - redis
+
+  web-frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+      SPRING_GATEWAY_URL: http://api-gateway:8080
+    depends_on:
+      - api-gateway
+
+volumes:
+  pgdata:
