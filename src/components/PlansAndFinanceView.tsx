@@ -52,8 +52,9 @@ export const PlansAndFinanceView: React.FC<PlansAndFinanceViewProps> = ({
     null
   );
 
+  const safePlans = Array.isArray(plans) ? plans : [];
   const selectedPlan =
-    plans.find((p) => p.id === selectedPlanId) || plans[plans.length - 1];
+    safePlans.find((p) => p.id === selectedPlanId) || safePlans[safePlans.length - 1];
 
   useEffect(() => {
     if (initialSelectedPlan && initialSelectedPlan !== 'free') {

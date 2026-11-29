@@ -48,4 +48,5 @@ public class OutboxEventEntity {
   public String getPayload() { return payload; }
   public boolean isPublished() { return published; }
   public void setPublished(boolean published) { this.published = published; }
+  public Instant getCreatedAt() { return createdAt; }
 }

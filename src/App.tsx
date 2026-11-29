@@ -25,7 +25,7 @@ import {
   UserAccount,
   UserProfile,
 } from './types';
-import { api, ApiError, AuthResponse } from './utils/api';
+import { api, ApiError, AuthResponse, ClientInterface, setClientInterface } from './utils/api';
 
 type AppTab = 'browse' | 'multi-stream' | 'plans' | 'profiles' | 'architecture';
 type CatalogFilter =
@@ -55,6 +55,7 @@ const PLAN_RANK: Record<PlanTier, number> = {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('browse');
+  const [clientInterface, setActiveClientInterface] = useState<ClientInterface>('web-cinema');
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [catalog, setCatalog] = useState<CatalogTitle[]>([]);
   const [loadingInitial, setLoadingInitial] = useState(true);
@@ -91,12 +92,20 @@ export function App() {
   const [ppvBusy, setPpvBusy] = useState(false);
   const [ppvCardLast4Demo, setPpvCardLast4Demo] = useState(false);
 
+  const handleSelectClientInterface = (iface: ClientInterface) => {
+    setClientInterface(iface);
+    setActiveClientInterface(iface);
+  };
+
   // Initial public catalog & plans fetch
   useEffect(() => {
     Promise.all([api.getPlans(), api.getCatalog()])
       .then(([plansRes, catRes]) => {
-        setPlans(plansRes.plans);
-        setCatalog(catRes.titles);
+        setPlans(Array.isArray(plansRes?.plans) ? plansRes.plans : []);
+        setCatalog(Array.isArray(catRes?.titles) ? catRes.titles : []);
+      })
+      .catch(() => {
+        // Keep safe empty arrays on transient error
       })
       .finally(() => setLoadingInitial(false));
   }, []);
@@ -104,14 +113,15 @@ export function App() {
   const refreshAccountState = useCallback(async () => {
     if (!token) return;
     try {
-      const me = await api.getMe(token);
-      setUser(me.user);
-      setProfiles(me.profiles);
-      setActiveStreams(me.activeStreams);
-      setInvoices(me.invoices);
-      setFinancingContracts(me.financingContracts);
+      const boot = await api.bootstrapWorkspace(token);
+      if (boot.user) setUser(boot.user);
+      const safeProfiles = Array.isArray(boot.profiles) ? boot.profiles : [];
+      setProfiles(safeProfiles);
+      setActiveStreams(Array.isArray(boot.activeStreams) ? boot.activeStreams : []);
+      setInvoices(Array.isArray(boot.invoices) ? boot.invoices : []);
+      setFinancingContracts(Array.isArray(boot.financingContracts) ? boot.financingContracts : []);
       setActiveProfileId((prev) =>
-        me.profiles.some((p) => p.id === prev) ? prev : me.profiles[0]?.id || null
+        safeProfiles.some((p) => p.id === prev) ? prev : safeProfiles[0]?.id || null
       );
     } catch {
       // Token expired or invalid
@@ -125,16 +135,20 @@ export function App() {
   }, [token, refreshAccountState]);
 
   const handleAuthenticated = (auth: AuthResponse) => {
+    const safeProfiles = Array.isArray(auth?.profiles) ? auth.profiles : [];
     setToken(auth.token);
     setUser(auth.user);
-    setProfiles(auth.profiles);
-    setActiveProfileId(auth.profiles[0]?.id || null);
+    setProfiles(safeProfiles);
+    setActiveProfileId(safeProfiles[0]?.id || null);
     setAccountMenuOpen(false);
   };
 
   const handleSignOut = async () => {
     if (token && activePlayback) {
       await api.releaseStream(token, activePlayback.session.sessionId).catch(() => {});
+    }
+    if (token) {
+      await api.logout(token).catch(() => {});
     }
     setActivePlayback(null);
     setToken(null);
@@ -149,8 +163,9 @@ export function App() {
 
   const currentPlan = useMemo<SubscriptionPlan>(() => {
     const planId = user?.planId || 'free';
+    const safePlans = Array.isArray(plans) ? plans : [];
     return (
-      plans.find((p) => p.id === planId) || {
+      safePlans.find((p) => p.id === planId) || {
         id: 'free',
         name: 'Free Ad-Supported',
         audienceLabel: 'For casual viewers',
@@ -168,19 +183,20 @@ export function App() {
     );
   }, [plans, user]);
 
-  const activeProfile = useMemo(
-    () => profiles.find((p) => p.id === activeProfileId) || profiles[0] || null,
-    [profiles, activeProfileId]
-  );
+  const activeProfile = useMemo(() => {
+    const safeProfiles = Array.isArray(profiles) ? profiles : [];
+    return safeProfiles.find((p) => p.id === activeProfileId) || safeProfiles[0] || null;
+  }, [profiles, activeProfileId]);
 
-  const heroTitle = useMemo(
-    () => catalog[0] || null,
-    [catalog]
-  );
+  const heroTitle = useMemo(() => {
+    const safeCatalog = Array.isArray(catalog) ? catalog : [];
+    return safeCatalog[0] || null;
+  }, [catalog]);
 
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return catalog.filter((item) => {
+    const safeCatalog = Array.isArray(catalog) ? catalog : [];
+    return safeCatalog.filter((item) => {
       if (filter === 'Free' && item.accessTier !== 'free') return false;
       if (filter === 'Premium' && item.accessTier === 'free') return false;
       if (
@@ -208,7 +224,7 @@ export function App() {
     if (title.accessTier === 'free') return true;
     if (!user) return false;
     if (PLAN_RANK[user.planId] >= PLAN_RANK[title.accessTier]) return true;
-    return user.ppvUnlockedIds.includes(title.id);
+    return Array.isArray(user.ppvUnlockedIds) && user.ppvUnlockedIds.includes(title.id);
   };
 
   const startPlayback = async (title: CatalogTitle) => {
@@ -229,7 +245,14 @@ export function App() {
       const res = await api.authorizeStream(token, {
         titleId: title.id,
         profileId: activeProfile?.id,
-        deviceLabel: 'Meridian Web Player',
+        deviceLabel:
+          clientInterface === 'smart-tv'
+            ? 'Living Room 4K Smart TV'
+            : clientInterface === 'mobile-ios'
+              ? 'iPhone 16 Pro (iOS SDK)'
+              : clientInterface === 'partner-api'
+                ? 'Partner REST Client'
+                : 'Meridian Web Player',
         quality:
           user.planId === 'premier'
             ? '4K 2160p'
@@ -429,6 +452,16 @@ export function App() {
                         className="w-full rounded-md px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
                       >
                         Billing & EMI Ledger
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('architecture');
+                          setAccountMenuOpen(false);
+                        }}
+                        className="w-full rounded-md px-2.5 py-1.5 text-left text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                      >
+                        Interface: {clientInterface}
                       </button>
                       <button
                         type="button"
@@ -707,7 +740,14 @@ export function App() {
           />
         )}
 
-        {activeTab === 'architecture' && <PlatformArchitectureView />}
+        {activeTab === 'architecture' && (
+          <PlatformArchitectureView
+            token={token}
+            clientInterface={clientInterface}
+            onChangeClientInterface={handleSelectClientInterface}
+            onRequireAuth={() => setAuthModalOpen(true)}
+          />
+        )}
       </main>
 
       {/* Quiet Footer */}

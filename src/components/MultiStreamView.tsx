@@ -37,9 +37,10 @@ export const MultiStreamView: React.FC<MultiStreamViewProps> = ({
   onNavigatePlans,
   onRefreshState,
 }) => {
+  const safeCatalog = Array.isArray(catalog) ? catalog : [];
   const [tiles, setTiles] = useState<MultiStreamTile[]>([]);
   const [selectedTitleId, setSelectedTitleId] = useState<string>(
-    catalog[0]?.id || 'sovereign-capital'
+    safeCatalog[0]?.id || 'sovereign-capital'
   );
   const [loading, setLoading] = useState(false);
   const [conflictError, setConflictError] = useState<{
@@ -54,7 +55,7 @@ export const MultiStreamView: React.FC<MultiStreamViewProps> = ({
       return;
     }
     const targetId = titleIdToLaunch || selectedTitleId;
-    const title = catalog.find((t) => t.id === targetId);
+    const title = safeCatalog.find((t) => t.id === targetId);
     if (!title) return;
 
     setConflictError(null);
@@ -120,7 +121,7 @@ export const MultiStreamView: React.FC<MultiStreamViewProps> = ({
             aria-label="Select stream title"
             className="rounded-lg border border-slate-700 bg-[#12161F] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
           >
-            {catalog.map((t) => (
+            {safeCatalog.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.title} ({t.accessTier.toUpperCase()})
               </option>

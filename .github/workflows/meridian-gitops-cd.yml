@@ -3,13 +3,20 @@ name: Meridian GitOps CI/CD
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "infra/k8s/overlays/prod/**/kustomization.yaml"
+      - "README.md"
+  workflow_dispatch:
 
 permissions:
   id-token: write
   contents: write
 
+env:
+  AWS_REGION: us-east-1
+
 jobs:
-  build-and-gitops-sync:
+  test-and-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,18 +26,70 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: maven
 
-      - name: Build & Test Spring Boot Services
+      - name: Build & Verify Spring Boot Microservices
         working-directory: services
         run: mvn -B verify
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Lint & Build React Frontend
+        run: |
+          npm ci --legacy-peer-deps
+          npm run lint
+          npm run build
+
+  push-ecr-and-sync-gitops:
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Configure AWS Credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ECR_OIDC_ROLE }}
-          aws-region: us-east-1
+          aws-region: ${{ env.AWS_REGION }}
 
-      - name: Build Frontend & Push Container Images to ECR
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & Push Microservices + Web Frontend to ECR
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          TAG: ${{ github.sha }}
         run: |
-          npm ci && npm run build
-          echo "Pushing SHA ${{ github.sha }} to ECR and updating Kustomize manifests for Argo CD auto-sync"
+          for svc in api-gateway auth-service streaming-service billing-financing-service; do
+            docker build -f "services/${svc}/Dockerfile" -t "${REGISTRY}/meridian/${svc}:${TAG}" services
+            docker push "${REGISTRY}/meridian/${svc}:${TAG}"
+          done
+
+          docker build -f Dockerfile.frontend -t "${REGISTRY}/meridian/web-frontend:${TAG}" .
+          docker push "${REGISTRY}/meridian/web-frontend:${TAG}"
+
+      - name: Update Kustomize Image Tags for Argo CD Auto-Sync
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          TAG: ${{ github.sha }}
+        run: |
+          curl -sSL "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+          sudo mv kustomize /usr/local/bin/kustomize
+
+          for svc in api-gateway auth-service streaming-service billing-financing-service web-frontend; do
+            (
+              cd "infra/k8s/overlays/prod/${svc}"
+              kustomize edit set image "ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/meridian/${svc}=${REGISTRY}/meridian/${svc}:${TAG}"
+            )
+          done
+
+          git config user.name "meridian-gitops-bot"
+          git config user.email "gitops-bot@meridian.example.com"
+          git add infra/k8s/overlays/prod/*/kustomization.yaml
+          git diff --staged --quiet || git commit -m "chore(gitops): deploy ${TAG}"
+          git push

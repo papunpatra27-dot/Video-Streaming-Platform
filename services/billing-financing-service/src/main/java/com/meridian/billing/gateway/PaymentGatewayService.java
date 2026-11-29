@@ -31,6 +31,7 @@ public class PaymentGatewayService {
 
   private final PaymentTransactionRepository txRepository;
   private final OutboxEventRepository outboxRepository;
+  private final io.micrometer.core.instrument.MeterRegistry meterRegistry;
   private final String stripeSecretKey;
   private final String stripeWebhookSecret;
   private final String razorpayKeySecret;
@@ -38,11 +39,13 @@ public class PaymentGatewayService {
   public PaymentGatewayService(
       PaymentTransactionRepository txRepository,
       OutboxEventRepository outboxRepository,
+      io.micrometer.core.instrument.MeterRegistry meterRegistry,
       @Value("${meridian.gateway.stripe-secret-key:}") String stripeSecretKey,
       @Value("${meridian.gateway.stripe-webhook-secret:}") String stripeWebhookSecret,
       @Value("${meridian.gateway.razorpay-key-secret:}") String razorpayKeySecret) {
     this.txRepository = txRepository;
     this.outboxRepository = outboxRepository;
+    this.meterRegistry = meterRegistry;
     this.stripeSecretKey = stripeSecretKey;
     this.stripeWebhookSecret = stripeWebhookSecret;
     this.razorpayKeySecret = razorpayKeySecret;
@@ -61,6 +64,7 @@ public class PaymentGatewayService {
 
     Optional<PaymentTransactionEntity> existing = txRepository.findByIdempotencyKey(idempotencyKey);
     if (existing.isPresent()) {
+      meterRegistry.counter("meridian.billing.payments", "txType", txType, "outcome", "idempotent_replay").increment();
       log.info("billing.gateway.idempotent_replay key={} txId={}", idempotencyKey, existing.get().getId());
       return existing.get();
     }
@@ -84,6 +88,7 @@ public class PaymentGatewayService {
         intentId = intent.getId();
         status = "requires_confirmation".equals(intent.getStatus()) ? "authorized" : "settled";
       } catch (Exception ex) {
+        meterRegistry.counter("meridian.billing.payments", "txType", txType, "outcome", "gateway_error").increment();
         log.error("billing.gateway.stripe_error userId={} reason={}", userId, ex.getMessage());
         throw new IllegalStateException("Payment gateway authorization failed: " + ex.getMessage());
       }
@@ -120,6 +125,7 @@ public class PaymentGatewayService {
     outboxRepository.save(new OutboxEventEntity(
         "meridian.billing.events", userId.toString(), eventType, payload));
 
+    meterRegistry.counter("meridian.billing.payments", "txType", txType, "outcome", "settled").increment();
     log.info("billing.gateway.settled userId={} provider={} txId={} amount={}",
         userId, provider, tx.getId(), amountUsd);
     return tx;

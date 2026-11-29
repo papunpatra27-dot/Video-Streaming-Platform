@@ -1,54 +1,44 @@
-output "frontend_url" {
-  description = "Public Cloud Run URL for SwarReel web UI & gateway"
-  value       = length(google_cloud_run_v2_service.frontend) > 0 ? google_cloud_run_v2_service.frontend[0].uri : ""
+output "eks_cluster_name" {
+  description = "Provisioned Amazon EKS cluster name"
+  value       = module.eks.cluster_name
 }
 
-output "backend_api_url" {
-  description = "Internal Python FastAPI URL"
-  value       = length(google_cloud_run_v2_service.backend_api) > 0 ? google_cloud_run_v2_service.backend_api[0].uri : ""
+output "eks_cluster_endpoint" {
+  description = "Amazon EKS API server endpoint"
+  value       = module.eks.cluster_endpoint
 }
 
-output "gpu_worker_url" {
-  description = "Internal Cloud Run NVIDIA L4 GPU Worker URL"
-  value       = length(google_cloud_run_v2_service.gpu_worker) > 0 ? google_cloud_run_v2_service.gpu_worker[0].uri : ""
+output "rds_endpoint" {
+  description = "Multi-AZ RDS PostgreSQL endpoint"
+  value       = aws_db_instance.postgres.endpoint
 }
 
-output "vllm_url" {
-  description = "Internal vLLM OpenAI-compatible GPU server URL"
-  value       = length(google_cloud_run_v2_service.vllm) > 0 ? google_cloud_run_v2_service.vllm[0].uri : ""
+output "redis_primary_endpoint" {
+  description = "ElastiCache Redis primary TLS endpoint"
+  value       = aws_elasticache_replication_group.redis.primary_endpoint_address
 }
 
-output "artifact_registry_repo" {
-  description = "Artifact Registry Docker repository URL"
-  value       = local.registry_url
+output "msk_bootstrap_brokers_tls" {
+  description = "Amazon MSK Kafka TLS bootstrap brokers"
+  value       = aws_msk_cluster.kafka.bootstrap_brokers_tls
 }
 
-output "redis_endpoint" {
-  description = "Private Memorystore Redis host:port"
-  value       = "${google_redis_instance.cache.host}:${google_redis_instance.cache.port}"
+output "ecr_repository_urls" {
+  description = "Amazon ECR image repository URLs per microservice"
+  value       = { for k, repo in aws_ecr_repository.microservices : k => repo.repository_url }
 }
 
-output "artifacts_bucket" {
-  description = "GCS bucket for rendered MP4s and speaker checkpoints"
-  value       = google_storage_bucket.artifacts.name
+output "workload_irsa_role_arn" {
+  description = "IAM Role ARN for Kubernetes ServiceAccount meridian/meridian-workload-sa"
+  value       = aws_iam_role.meridian_workload.arn
 }
 
-output "models_bucket" {
-  description = "GCS bucket for cached AI weights"
-  value       = google_storage_bucket.models.name
+output "github_ecr_oidc_role_arn" {
+  description = "IAM Role ARN for GitHub Actions OIDC ECR image pushes"
+  value       = aws_iam_role.github_ecr_oidc.arn
 }
 
-output "workload_identity_provider" {
-  description = "WIF provider ID to set as GCP_WORKLOAD_IDENTITY_PROVIDER GitHub Secret"
-  value       = google_iam_workload_identity_pool_provider.github_oidc.name
-}
-
-output "github_deployer_service_account" {
-  description = "Deployer SA email to set as GCP_SERVICE_ACCOUNT GitHub Secret"
-  value       = google_service_account.github_cd.email
-}
-
-output "gke_cluster_name" {
-  description = "Optional GKE GPU cluster name"
-  value       = length(google_container_cluster.gke) > 0 ? google_container_cluster.gke[0].name : ""
+output "runtime_secret_arn" {
+  description = "AWS Secrets Manager ARN for Meridian runtime secrets"
+  value       = aws_secretsmanager_secret.runtime.arn
 }

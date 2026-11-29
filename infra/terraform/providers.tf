@@ -2,29 +2,62 @@ terraform {
   required_version = ">= 1.7.0"
 
   required_providers {
-    google = {
-      source  = "hashicorp/google"
-      version = "~> 6.5"
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.70"
     }
-    google-beta = {
-      source  = "hashicorp/google-beta"
-      version = "~> 6.5"
+    helm = {
+      source  = "hashicorp/helm"
+      version = "~> 2.16"
+    }
+    kubernetes = {
+      source  = "hashicorp/kubernetes"
+      version = "~> 2.33"
     }
   }
 
-  # Optional: Configure remote state bucket after running bootstrap:
-  # backend "gcs" {
-  #   bucket = "YOUR_PROJECT_ID-swarreel-tfstate"
-  #   prefix = "terraform/state"
+  # Uncomment and configure S3 + DynamoDB remote state for team CI/CD:
+  # backend "s3" {
+  #   bucket         = "meridian-prod-terraform-state"
+  #   key            = "eks/terraform.tfstate"
+  #   region         = "us-east-1"
+  #   dynamodb_table = "meridian-terraform-locks"
+  #   encrypt        = true
   # }
 }
 
-provider "google" {
-  project = var.project_id
-  region  = var.region
+provider "aws" {
+  region = var.aws_region
+
+  default_tags {
+    tags = {
+      Platform    = "Meridian"
+      Environment = var.environment
+      ManagedBy   = "Terraform"
+    }
+  }
 }
 
-provider "google-beta" {
-  project = var.project_id
-  region  = var.region
+provider "kubernetes" {
+  host                   = module.eks.cluster_endpoint
+  cluster_ca_certificate = base64decode(module.eks.cluster_certificate_authority_data)
+
+  exec {
+    api_version = "client.authentication.k8s.io/v1beta1"
+    command     = "aws"
+    args        = ["eks", "get-token", "--cluster-name", module.eks.cluster_name, "--region", var.aws_region]
+  }
+}
+
+provider "helm" {
+  kubernetes {
+    host                   = module.eks.cluster_endpoint
+    cluster_ca_certificate = base64decode(module.eks.cluster_certificate_authority_data)
+
+    exec {
+      api_version = "client.authentication.k8s.io/v1beta1"
+      command     = "aws"
+      args        = ["eks", "get-token", "--cluster-name", module.eks.cluster_name, "--region", var.aws_region]
+    }
+  }
 }

@@ -30,6 +30,9 @@ public class StreamAuditEntity {
   @Column(name = "device_label", nullable = false)
   private String deviceLabel;
 
+  @Column(name = "client_interface", nullable = false)
+  private String clientInterface = "web-cinema";
+
   @Column(name = "started_at", nullable = false)
   private Instant startedAt = Instant.now();
 
@@ -48,6 +51,8 @@ public class StreamAuditEntity {
   public void setQuality(String quality) { this.quality = quality; }
   public String getDeviceLabel() { return deviceLabel; }
   public void setDeviceLabel(String deviceLabel) { this.deviceLabel = deviceLabel; }
+  public String getClientInterface() { return clientInterface; }
+  public void setClientInterface(String clientInterface) { this.clientInterface = clientInterface; }
   public Instant getStartedAt() { return startedAt; }
   public Instant getEndedAt() { return endedAt; }
   public void setEndedAt(Instant endedAt) { this.endedAt = endedAt; }

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Lock, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { KeyRound, Lock, X } from 'lucide-react';
 import { PlanTier } from '../types';
 import { api, AuthResponse } from '../utils/api';
 
@@ -20,6 +20,38 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [oidcConfig, setOidcConfig] = useState<{
+    configured: boolean;
+    issuerUri: string;
+    callbackUrl: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    api
+      .getOidcConfig()
+      .then(setOidcConfig)
+      .catch(() => setOidcConfig(null));
+  }, [isOpen]);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      const origin = event.origin || '';
+      if (
+        origin !== window.location.origin &&
+        !origin.endsWith('.run.app') &&
+        !origin.includes('localhost')
+      ) {
+        return;
+      }
+      if (event.data?.type === 'OIDC_AUTH_SUCCESS' && event.data?.auth?.token) {
+        onAuthenticated(event.data.auth as AuthResponse);
+        onClose();
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [onAuthenticated, onClose]);
 
   if (!isOpen) return null;
 
@@ -36,6 +68,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleOidcLogin = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      const { url } = await api.getOidcUrl();
+      const popup = window.open(url, 'meridian_oidc_sso', 'width=600,height=700');
+      if (!popup) {
+        setError('Popup blocked. Please allow popups for OIDC SSO sign-in.');
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'OIDC SSO provider is not configured.'
+      );
     } finally {
       setLoading(false);
     }
@@ -72,7 +124,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {mode === 'login' ? 'Sign in to Meridian' : 'Create Meridian account'}
             </h2>
             <p className="mt-1 text-sm text-slate-400">
-              JWT-authenticated multi-user streaming and billing workspace.
+              OIDC SSO (PKCE + JWKS) and JWT-authenticated streaming workspace.
             </p>
           </div>
           <button
@@ -85,7 +137,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
-        <div className="mt-5 flex rounded-lg border border-slate-800 bg-[#0B0D11] p-1">
+        <div className="mt-4">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleOidcLogin}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-[#0B0D11] px-4 py-2.5 text-sm font-medium text-slate-100 hover:border-amber-500/60 hover:bg-slate-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+          >
+            <KeyRound className="h-4 w-4 text-amber-400" />
+            <span>
+              {oidcConfig?.configured
+                ? 'Continue with OIDC SSO'
+                : 'Continue with OIDC SSO (Cognito / Okta)'}
+            </span>
+          </button>
+          {oidcConfig && !oidcConfig.configured && (
+            <p className="mt-1.5 text-[11px] text-slate-500 font-mono-tabular truncate">
+              Callback: {oidcConfig.callbackUrl}
+            </p>
+          )}
+        </div>
+
+        <div className="mt-4 flex rounded-lg border border-slate-800 bg-[#0B0D11] p-1">
           <button
             type="button"
             onClick={() => {
@@ -116,7 +189,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
           {mode === 'register' && (
             <div>
               <label className="block text-xs font-medium text-slate-300">
@@ -184,7 +257,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </form>
 
-        <div className="mt-6 border-t border-slate-800 pt-5">
+        <div className="mt-5 border-t border-slate-800 pt-4">
           <div className="text-xs font-medium text-slate-400">
             Instant Workspace Preview Sessions
           </div>

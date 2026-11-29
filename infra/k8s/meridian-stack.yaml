@@ -46,7 +46,7 @@ spec:
       serviceAccountName: meridian-workload-sa
       containers:
         - name: api-gateway
-          image: ghcr.io/meridian-platform/api-gateway:1.0.0
+          image: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/meridian/api-gateway:1.0.0
           ports:
             - containerPort: 8080
           envFrom:
@@ -102,7 +102,7 @@ spec:
       serviceAccountName: meridian-workload-sa
       containers:
         - name: auth-service
-          image: ghcr.io/meridian-platform/auth-service:1.0.0
+          image: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/meridian/auth-service:1.0.0
           ports:
             - containerPort: 8081
           envFrom:
@@ -154,7 +154,7 @@ spec:
       serviceAccountName: meridian-workload-sa
       containers:
         - name: streaming-service
-          image: ghcr.io/meridian-platform/streaming-service:1.0.0
+          image: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/meridian/streaming-service:1.0.0
           ports:
             - containerPort: 8082
           envFrom:
@@ -206,7 +206,7 @@ spec:
       serviceAccountName: meridian-workload-sa
       containers:
         - name: billing-financing-service
-          image: ghcr.io/meridian-platform/billing-financing-service:1.0.0
+          image: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/meridian/billing-financing-service:1.0.0
           ports:
             - containerPort: 8083
           envFrom:
@@ -257,7 +257,7 @@ spec:
     spec:
       containers:
         - name: web-frontend
-          image: ghcr.io/meridian-platform/web-frontend:1.0.0
+          image: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/meridian/web-frontend:1.0.0
           ports:
             - containerPort: 3000
           envFrom:

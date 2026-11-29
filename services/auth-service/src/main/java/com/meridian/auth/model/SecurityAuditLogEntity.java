@@ -50,6 +50,8 @@ public class SecurityAuditLogEntity {
   public UUID getId() { return id; }
   public UUID getUserId() { return userId; }
   public String getEventType() { return eventType; }
+  public String getCorrelationId() { return correlationId; }
   public String getOutcome() { return outcome; }
+  public String getDetail() { return detail; }
   public Instant getCreatedAt() { return createdAt; }
 }

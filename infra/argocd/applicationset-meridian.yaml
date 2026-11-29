@@ -15,6 +15,29 @@ spec:
       kind: Namespace
 ---
 apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: meridian-platform-shared
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: meridian-prod
+  source:
+    repoURL: https://github.com/meridian-platform/meridian-gitops.git
+    targetRevision: main
+    path: infra/k8s/base/shared
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: meridian
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+---
+apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
   name: meridian-microservices

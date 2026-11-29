@@ -12,9 +12,28 @@ import {
   UserProfile,
 } from '../types';
 
+export type ClientInterface = 'web-cinema' | 'mobile-ios' | 'smart-tv' | 'partner-api';
+
+let activeClientInterface: ClientInterface = 'web-cinema';
+
+export function setClientInterface(iface: ClientInterface) {
+  activeClientInterface = iface;
+}
+
+export function getClientInterface(): ClientInterface {
+  return activeClientInterface;
+}
+
+function randomHex(bytesLen: number): string {
+  const arr = new Uint8Array(bytesLen);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export class ApiError extends Error {
   status: number;
   code?: string;
+  traceId?: string;
   requiredTier?: PlanTier;
   ppvPriceUsd?: number | null;
   maxStreams?: number;
@@ -29,6 +48,7 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.status = status;
     this.code = extra.code;
+    this.traceId = extra.traceId;
     this.requiredTier = extra.requiredTier;
     this.ppvPriceUsd = extra.ppvPriceUsd;
     this.maxStreams = extra.maxStreams;
@@ -48,6 +68,14 @@ async function requestJson<T>(
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
+  headers.set('X-Client-Interface', activeClientInterface);
+  if (!headers.has('X-Correlation-Id')) {
+    headers.set('X-Correlation-Id', crypto.randomUUID());
+  }
+  if (!headers.has('traceparent')) {
+    headers.set('traceparent', `00-${randomHex(16)}-${randomHex(8)}-01`);
+  }
+
   const resp = await fetch(url, { ...options, headers });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
@@ -56,6 +84,7 @@ async function requestJson<T>(
       resp.status,
       {
         code: data.code,
+        traceId: data.traceId || resp.headers.get('X-Trace-Id') || undefined,
         requiredTier: data.requiredTier,
         ppvPriceUsd: data.ppvPriceUsd,
         maxStreams: data.maxStreams,
@@ -80,6 +109,50 @@ export interface MeResponse {
   financingContracts: FinancingContract[];
 }
 
+export interface WorkspaceBootstrapResponse extends MeResponse {
+  traceId: string;
+  correlationId: string;
+  clientInterface: ClientInterface;
+  fanoutDurationMs: number;
+  upstreamCalls: Array<{
+    service: string;
+    endpoint: string;
+    durationMs: number;
+    status: string;
+  }>;
+}
+
+export interface MetricsSummaryResponse {
+  uptimeSec: number;
+  totalHttpRequests: number;
+  avgLatencyMs: number;
+  persistence: {
+    databaseEngine: string;
+    postgresConnected: boolean;
+    redisMode: string;
+  };
+  kafkaMode: string;
+  tableCounts: Record<string, number>;
+  streamAuthorizations: Record<string, number>;
+  billingTransactions: Record<string, number>;
+  authAttempts: Record<string, number>;
+  recentTraces: Array<{
+    id: string;
+    traceId: string;
+    correlationId: string;
+    clientInterface: string;
+    endpoint: string;
+    totalMs: number;
+    upstreamCalls: Array<{
+      service: string;
+      endpoint: string;
+      durationMs: number;
+      status: string;
+    }>;
+    timestamp: string;
+  }>;
+}
+
 export interface EmiPreviewResponse {
   planId: PlanTier;
   planName: string;
@@ -94,41 +167,106 @@ export interface EmiPreviewResponse {
 }
 
 export const api = {
-  getPlans: () => requestJson<{ plans: SubscriptionPlan[] }>('/api/plans'),
-  getCatalog: () => requestJson<{ titles: CatalogTitle[] }>('/api/catalog'),
-  getEvents: () => requestJson<{ events: KafkaDomainEvent[] }>('/api/events'),
-  getSecurityLogs: () =>
-    requestJson<{
-      logs: Array<{
+  getPlans: async () => {
+    const res = await requestJson<{ plans?: SubscriptionPlan[] }>('/api/plans');
+    return { plans: Array.isArray(res?.plans) ? res.plans : [] };
+  },
+  getCatalog: async () => {
+    const res = await requestJson<{ titles?: CatalogTitle[] }>('/api/catalog');
+    return { titles: Array.isArray(res?.titles) ? res.titles : [] };
+  },
+  getEvents: async () => {
+    const res = await requestJson<{
+      events?: KafkaDomainEvent[];
+      kafkaMode?: string;
+      topics?: Array<{ name: string; partitions: number }>;
+    }>('/api/events');
+    return {
+      events: Array.isArray(res?.events) ? res.events : [],
+      kafkaMode: res?.kafkaMode,
+      topics: Array.isArray(res?.topics) ? res.topics : [],
+    };
+  },
+  getSecurityLogs: async () => {
+    const res = await requestJson<{
+      logs?: Array<{
         id: string;
         correlationId: string;
+        traceId?: string;
+        clientInterface?: string;
         eventType: string;
         userId: string | null;
         outcome: 'SUCCESS' | 'DENIED';
         detail: string;
         timestamp: string;
       }>;
-    }>('/api/security-logs'),
+    }>('/api/security-logs');
+    return { logs: Array.isArray(res?.logs) ? res.logs : [] };
+  },
 
-  register: (payload: { email: string; name: string; password: string }) =>
-    requestJson<AuthResponse>('/api/auth/register', {
+  getMetricsSummary: () => requestJson<MetricsSummaryResponse>('/api/metrics/json'),
+
+  getOidcConfig: () =>
+    requestJson<{ configured: boolean; issuerUri: string; callbackUrl: string }>(
+      '/api/auth/oidc/config'
+    ),
+
+  getOidcUrl: () =>
+    requestJson<{ url: string; callbackUrl: string }>('/api/auth/oidc/url'),
+
+  register: async (payload: { email: string; name: string; password: string }) => {
+    const res = await requestJson<AuthResponse>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    return { ...res, profiles: Array.isArray(res?.profiles) ? res.profiles : [] };
+  },
 
-  login: (payload: { email: string; password: string }) =>
-    requestJson<AuthResponse>('/api/auth/login', {
+  login: async (payload: { email: string; password: string }) => {
+    const res = await requestJson<AuthResponse>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    return { ...res, profiles: Array.isArray(res?.profiles) ? res.profiles : [] };
+  },
 
-  demoSession: (tier: PlanTier) =>
-    requestJson<AuthResponse>('/api/auth/demo-session', {
+  demoSession: async (tier: PlanTier) => {
+    const res = await requestJson<AuthResponse>('/api/auth/demo-session', {
       method: 'POST',
       body: JSON.stringify({ tier }),
-    }),
+    });
+    return { ...res, profiles: Array.isArray(res?.profiles) ? res.profiles : [] };
+  },
 
-  getMe: (token: string) => requestJson<MeResponse>('/api/auth/me', {}, token),
+  logout: (token: string) =>
+    requestJson<{ revoked: boolean; traceId?: string }>(
+      '/api/auth/logout',
+      { method: 'POST' },
+      token
+    ),
+
+  getMe: async (token: string) => {
+    const res = await requestJson<MeResponse>('/api/auth/me', {}, token);
+    return {
+      ...res,
+      profiles: Array.isArray(res?.profiles) ? res.profiles : [],
+      activeStreams: Array.isArray(res?.activeStreams) ? res.activeStreams : [],
+      invoices: Array.isArray(res?.invoices) ? res.invoices : [],
+      financingContracts: Array.isArray(res?.financingContracts) ? res.financingContracts : [],
+    };
+  },
+
+  bootstrapWorkspace: async (token: string) => {
+    const res = await requestJson<WorkspaceBootstrapResponse>('/api/workspace/bootstrap', {}, token);
+    return {
+      ...res,
+      upstreamCalls: Array.isArray(res?.upstreamCalls) ? res.upstreamCalls : [],
+      profiles: Array.isArray(res?.profiles) ? res.profiles : [],
+      activeStreams: Array.isArray(res?.activeStreams) ? res.activeStreams : [],
+      invoices: Array.isArray(res?.invoices) ? res.invoices : [],
+      financingContracts: Array.isArray(res?.financingContracts) ? res.financingContracts : [],
+    };
+  },
 
   createProfile: (
     token: string,

@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing-financing-service
+  namespace: meridian
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: billing-financing-service
+  template:
+    metadata:
+      labels:
+        app: billing-financing-service
+    spec:
+      serviceAccountName: meridian-workload-sa
+      containers:
+        - name: billing-financing-service
+          image: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/meridian/billing-financing-service:1.0.0
+          ports:
+            - containerPort: 8083
+          envFrom:
+            - configMapRef:
+                name: meridian-config
+            - secretRef:
+                name: meridian-runtime-secrets
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8083
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: billing-financing-service
+  namespace: meridian
+spec:
+  type: ClusterIP
+  selector:
+    app: billing-financing-service
+  ports:
+    - name: http
+      port: 8083
+      targetPort: 8083

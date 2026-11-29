@@ -35,6 +35,7 @@ public class BillingController {
   private final FinancingContractRepository contractRepository;
   private final EmiInstallmentRepository installmentRepository;
   private final OutboxEventRepository outboxRepository;
+  private final io.micrometer.core.instrument.MeterRegistry meterRegistry;
 
   public BillingController(
       PaymentGatewayService gatewayService,
@@ -42,13 +43,15 @@ public class BillingController {
       PaymentTransactionRepository txRepository,
       FinancingContractRepository contractRepository,
       EmiInstallmentRepository installmentRepository,
-      OutboxEventRepository outboxRepository) {
+      OutboxEventRepository outboxRepository,
+      io.micrometer.core.instrument.MeterRegistry meterRegistry) {
     this.gatewayService = gatewayService;
     this.emiEngine = emiEngine;
     this.txRepository = txRepository;
     this.contractRepository = contractRepository;
     this.installmentRepository = installmentRepository;
     this.outboxRepository = outboxRepository;
+    this.meterRegistry = meterRegistry;
   }
 
   public record CheckoutRequest(
@@ -66,6 +69,62 @@ public class BillingController {
       int termMonths,
       String paymentMethod,
       String cardLast4) {}
+
+  public record EmiPreviewRequest(
+      String planId,
+      BigDecimal downPaymentUsd,
+      int termMonths) {}
+
+  @GetMapping("/plans")
+  public Map<String, Object> plans() {
+    List<Map<String, Object>> plans = List.of(
+        Map.of(
+            "id", "free",
+            "name", "Free Ad-Supported",
+            "monthlyPriceUsd", 0,
+            "annualPriceUsd", 0,
+            "maxConcurrentStreams", 1,
+            "maxResolution", "720p HD",
+            "emiEligible", false),
+        Map.of(
+            "id", "plus",
+            "name", "Plus Standard",
+            "monthlyPriceUsd", 12,
+            "annualPriceUsd", 115,
+            "maxConcurrentStreams", 2,
+            "maxResolution", "1080p Full HD",
+            "emiEligible", true),
+        Map.of(
+            "id", "premier",
+            "name", "Premier 4K + Wealth",
+            "monthlyPriceUsd", 24,
+            "annualPriceUsd", 228,
+            "maxConcurrentStreams", 4,
+            "maxResolution", "4K HDR Dolby Vision",
+            "emiEligible", true));
+    return Map.of("plans", plans);
+  }
+
+  @PostMapping("/billing/emi-preview")
+  public ResponseEntity<?> emiPreview(@RequestBody EmiPreviewRequest req) {
+    String planId = req.planId() != null ? req.planId() : "premier";
+    if (!"premier".equals(planId) && !"plus".equals(planId)) {
+      return ResponseEntity.badRequest().body(Map.of("error", "Selected plan is not eligible for EMI financing."));
+    }
+    BigDecimal principal = "premier".equals(planId) ? new BigDecimal("228.00") : new BigDecimal("115.00");
+    BigDecimal downPayment = req.downPaymentUsd() != null ? req.downPaymentUsd().max(BigDecimal.ZERO) : BigDecimal.ZERO;
+    int term = (req.termMonths() == 3 || req.termMonths() == 6 || req.termMonths() == 12) ? req.termMonths() : 6;
+    var schedule = emiEngine.computeSchedule("preview", principal, downPayment, term);
+    return ResponseEntity.ok(Map.of(
+        "planId", planId,
+        "principalUsd", principal,
+        "downPaymentUsd", downPayment,
+        "termMonths", term,
+        "aprPercent", schedule.aprPercent(),
+        "financedAmountUsd", schedule.financedAmount(),
+        "monthlyInstallmentUsd", schedule.monthlyInstallment(),
+        "schedule", schedule.schedule()));
+  }
 
   @PostMapping("/billing/checkout")
   public ResponseEntity<?> checkout(
@@ -143,6 +202,8 @@ public class BillingController {
         String.format("{\"eventType\":\"billing.emi.originated\",\"userId\":\"%s\",\"planId\":\"%s\",\"billingCycle\":\"annual\"}",
             userId, req.planId())));
 
+    meterRegistry.counter("meridian.billing.emi.originated", "planId", req.planId() != null ? req.planId() : "premier")
+        .increment();
     return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("contract", contract));
   }
 
@@ -184,6 +245,22 @@ public class BillingController {
     List<PaymentTransactionEntity> txs = txRepository.findByUserIdOrderByCreatedAtDesc(userId);
     List<FinancingContractEntity> contracts = contractRepository.findByUserIdOrderByCreatedAtDesc(userId);
     return Map.of("invoices", txs, "financingContracts", contracts);
+  }
+
+  @GetMapping("/events")
+  public Map<String, Object> events() {
+    List<Map<String, Object>> events = outboxRepository.findTop30ByOrderByCreatedAtDesc().stream()
+        .map(ev -> Map.<String, Object>of(
+            "id", ev.getId().toString(),
+            "topic", ev.getTopic(),
+            "key", ev.getAggregateKey(),
+            "eventType", ev.getEventType(),
+            "service", "billing-financing-service",
+            "summary", ev.getPayload(),
+            "published", ev.isPublished(),
+            "timestamp", ev.getCreatedAt().toString()))
+        .toList();
+    return Map.of("events", events, "kafkaMode", "spring-kafka-outbox");
   }
 
   @PostMapping("/billing/webhooks/stripe")

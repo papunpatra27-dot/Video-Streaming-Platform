@@ -35,6 +35,7 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
 
   auth-service:
     build:
@@ -44,10 +45,18 @@ services:
       AUTH_DB_URL: jdbc:postgresql://postgres:5432/meridian_auth
       DB_USERNAME: ${DB_USERNAME:-meridian}
       DB_PASSWORD: ${DB_PASSWORD:-meridian_local_dev}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
       JWT_SECRET: ${JWT_SECRET:-dev-only-change-me-32-character-secret-key}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       kafka:
         condition: service_started
@@ -96,6 +105,8 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       JWT_SECRET: ${JWT_SECRET:-dev-only-change-me-32-character-secret-key}
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URL:-}
+      OIDC_JWK_SET_URI: ${OIDC_JWK_SET_URI:-}
       AUTH_SERVICE_URL: http://auth-service:8081
       STREAMING_SERVICE_URL: http://streaming-service:8082
       BILLING_SERVICE_URL: http://billing-financing-service:8083

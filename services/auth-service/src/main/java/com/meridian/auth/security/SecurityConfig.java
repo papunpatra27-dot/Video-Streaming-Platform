@@ -18,9 +18,19 @@ public class SecurityConfig {
     return http
         .csrf(csrf -> csrf.disable())
         .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .headers(headers -> headers.frameOptions(frame -> frame.disable()))
         .authorizeHttpRequests(auth -> auth
-            .requestMatchers("/api/auth/**", "/api/profiles/**", "/actuator/health/**").permitAll()
-            .anyRequest().authenticated())
+            .requestMatchers(
+                "/api/auth/**",
+                "/auth/oidc/**",
+                "/api/profiles/**",
+                "/api/security-logs",
+                "/actuator/health/**",
+                "/actuator/prometheus",
+                "/actuator/metrics/**")
+            .permitAll()
+            .anyRequest()
+            .authenticated())
         .build();
   }
 

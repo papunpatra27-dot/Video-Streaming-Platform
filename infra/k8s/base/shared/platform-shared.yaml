@@ -1,0 +1,115 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: meridian
+  labels:
+    app.kubernetes.io/part-of: meridian-platform
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: meridian-workload-sa
+  namespace: meridian
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::ACCOUNT_ID:role/meridian-prod-eks-workload-role
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: meridian-config
+  namespace: meridian
+data:
+  KAFKA_BOOTSTRAP_SERVERS: "meridian-event-bus.msk.us-east-1.amazonaws.com:9098"
+  SPRING_PROFILES_ACTIVE: "eks"
+  REDIS_HOST: "meridian-stream-redis.cache.amazonaws.com"
+  REDIS_PORT: "6379"
+  REDIS_TLS: "true"
+  OIDC_ISSUER_URI: "https://cognito-idp.us-east-1.amazonaws.com/POOL_ID"
+  OIDC_ISSUER_URL: "https://cognito-idp.us-east-1.amazonaws.com/POOL_ID"
+  OIDC_JWK_SET_URI: "https://cognito-idp.us-east-1.amazonaws.com/POOL_ID/.well-known/jwks.json"
+  AUTH_SERVICE_URL: "http://auth-service.meridian.svc.cluster.local:8081"
+  STREAMING_SERVICE_URL: "http://streaming-service.meridian.svc.cluster.local:8082"
+  BILLING_SERVICE_URL: "http://billing-financing-service.meridian.svc.cluster.local:8083"
+  SPRING_GATEWAY_URL: "http://api-gateway.meridian.svc.cluster.local:8080"
+---
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: aws-secrets-manager
+  namespace: meridian
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: us-east-1
+      auth:
+        jwt:
+          serviceAccountRef:
+            name: meridian-workload-sa
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: meridian-runtime-secrets
+  namespace: meridian
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: aws-secrets-manager
+    kind: SecretStore
+  target:
+    name: meridian-runtime-secrets
+    creationPolicy: Owner
+  dataFrom:
+    - extract:
+        key: meridian/prod/runtime
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: isolate-internal-microservices
+  namespace: meridian
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [auth-service, streaming-service, billing-financing-service]
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: meridian-alb-ingress
+  namespace: meridian
+  annotations:
+    kubernetes.io/ingress.class: alb
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+spec:
+  rules:
+    - host: stream.meridian.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  number: 8080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web-frontend
+                port:
+                  number: 3000
