@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - "infra/k8s/overlays/prod/**/kustomization.yaml"
       - "README.md"
+      - "setupstep.md"
   workflow_dispatch:
 
 permissions:
@@ -36,11 +37,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
 
       - name: Lint & Build React Frontend
         run: |
-          npm ci --legacy-peer-deps
+          npm install --legacy-peer-deps
           npm run lint
           npm run build
 
@@ -48,9 +48,23 @@ jobs:
     needs: test-and-build
     runs-on: ubuntu-latest
     steps:
+      - name: Check AWS ECR OIDC Configuration
+        id: aws-check
+        env:
+          AWS_ECR_OIDC_ROLE: ${{ secrets.AWS_ECR_OIDC_ROLE }}
+        run: |
+          if [ -n "$AWS_ECR_OIDC_ROLE" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping ECR push: configure repository secret AWS_ECR_OIDC_ROLE to enable automated ECR & Argo CD sync."
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.aws-check.outputs.enabled == 'true'
 
       - name: Configure AWS Credentials (OIDC)
+        if: steps.aws-check.outputs.enabled == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ECR_OIDC_ROLE }}
@@ -58,9 +72,11 @@ jobs:
 
       - name: Log in to Amazon ECR
         id: login-ecr
+        if: steps.aws-check.outputs.enabled == 'true'
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Build & Push Microservices + Web Frontend to ECR
+        if: steps.aws-check.outputs.enabled == 'true'
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           TAG: ${{ github.sha }}
@@ -74,6 +90,7 @@ jobs:
           docker push "${REGISTRY}/meridian/web-frontend:${TAG}"
 
       - name: Update Kustomize Image Tags for Argo CD Auto-Sync
+        if: steps.aws-check.outputs.enabled == 'true'
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           TAG: ${{ github.sha }}

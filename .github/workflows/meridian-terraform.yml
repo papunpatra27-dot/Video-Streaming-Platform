@@ -32,28 +32,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Terraform Format, Init & Validate
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
+
+      - name: Check AWS Terraform OIDC Configuration
+        id: aws-check
+        env:
+          AWS_TERRAFORM_OIDC_ROLE: ${{ secrets.AWS_TERRAFORM_OIDC_ROLE }}
+        run: |
+          if [ -n "$AWS_TERRAFORM_OIDC_ROLE" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping live AWS plan/apply: configure repository secret AWS_TERRAFORM_OIDC_ROLE to provision EKS."
+          fi
+
       - name: Configure AWS Credentials (OIDC)
+        if: steps.aws-check.outputs.enabled == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_TERRAFORM_OIDC_ROLE }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: "1.9.8"
-
-      - name: Terraform Format & Init
-        run: |
-          terraform fmt -check -recursive
-          terraform init -backend=false
-
-      - name: Terraform Validate
-        run: terraform validate
-
       - name: Terraform Plan
-        if: github.event_name == 'pull_request' || inputs.apply == false
+        if: steps.aws-check.outputs.enabled == 'true' && (github.event_name == 'pull_request' || inputs.apply == false)
         run: terraform plan -no-color
 
       - name: Terraform Apply
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.apply == true)
+        if: steps.aws-check.outputs.enabled == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.apply == true)
         run: terraform apply -auto-approve -no-color
